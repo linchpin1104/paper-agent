@@ -47,6 +47,25 @@ def check():
         assert "Table 1" in box and "row 8" in box, (page_rot, r, box)  # 캡션부터 마지막 행까지 덮는다
         render(doc, 1, r, rot, 1)
     print("회전 점검 2건 통과")
+    # 그림 영역 점검: 옆 캡션(Wiley) · 캡션이 그림 위(원고형, 한 쪽에 둘) · 보통(캡션이 그림 아래, 캡션 옆에 테두리 세로선 = Frontiers)
+    # 쪽마다 머리글 선을 깐다
+    layouts = [([("Figure 2", (41, 60), "FIGURE 2 Average marginal effect", (200, 50, 444, 392))], []),
+               ([("Figure A1", (77, 100), "Figure A1. Cluster statistics", (117, 104, 495, 320)),
+                 ("Figure A2", (77, 407), "Figure A2. Cluster statistics", (117, 411, 495, 628))], []),
+               ([("Figure 1", (77, 335), "FIGURE 1 | Research model", (117, 100, 495, 320))], [((60, 90), (60, 338))])]
+    doc = fitz.open()
+    for items, lines in layouts:
+        pg = doc.new_page(width=540, height=700)
+        for a, b in [((41, 29), (444, 29))] + lines:
+            pg.draw_line(a, b)
+        for _, pos, cap, g in items:
+            pg.insert_text(pos, cap, fontsize=9)
+            pg.draw_rect(g, fill=(.8, .8, .8))
+        got = {label: r for label, _, r, _, _ in page_items(pg)}
+        for label, _, cap, g in items:
+            others = [fitz.Rect(o[3]) for o in items if o[0] != label]
+            assert got[label].contains(fitz.Rect(g)) and not any(got[label].intersects(o) for o in others), (label, got[label])
+    print("그림 영역 점검 3건 통과")
 
 
 def guess_role(caption):
@@ -63,15 +82,16 @@ def graphics(page):
 
 
 def region(page, cap_rect, kind, caps_on_page):
-    """캡션 위치로 그림(캡션 위)·표(캡션 아래) 영역 추정."""
+    """캡션 위치로 그림(보통 캡션 위, 옆 캡션이면 옆, 위에 아무것도 없으면 아래)·표(캡션 아래) 영역 추정."""
     W, H = page.rect.width, page.rect.height
     if cap_rect.height > cap_rect.width * 3:  # 세로로 돌린 표·그림 → 캡션부터 오른쪽 끝까지
         return fitz.Rect(cap_rect.x0 - 6, 20, W - 20, H - 20)
     col = fitz.Rect(min(cap_rect.x0, 40), 0, W - 30, H) if cap_rect.x0 > W * 0.4 else fitz.Rect(30, 0, W - 30, H)
     blocks = [fitz.Rect(b[:4]) for b in page.get_text("blocks")]
     if kind == "figure":
+        gr = graphics(page)
         top_limit = max([c.y1 for c in caps_on_page if c.y1 <= cap_rect.y0] + [30])
-        g = [r for r in graphics(page) if r.y1 <= cap_rect.y0 + 4 and r.y0 >= top_limit - 2]
+        g = [r for r in gr if r.y1 <= cap_rect.y0 + 4 and r.y0 >= top_limit - 2]
         # 캡션 바로 위에서부터 위쪽으로 이어지는 그래픽만 (간격 40pt 이내)
         g.sort(key=lambda r: -r.y1)
         box, edge = None, cap_rect.y0
@@ -79,6 +99,28 @@ def region(page, cap_rect, kind, caps_on_page):
             if r.y1 >= edge - 40:
                 box = r if box is None else box | r
                 edge = min(edge, r.y0)
+        # 옆 캡션(Wiley): 캡션과 위나 아래 끝이 맞고, 바로 옆(40pt 이내)에 붙은, 캡션보다 큰 그래픽(테두리 선 말고 폭 있는 것).
+        # 위에서 잡힌 것(머리글 선 등)보다 크면 그쪽을 쓴다
+        side = [r for r in gr if r.width > 50 and r.height > cap_rect.height * 1.5 and (abs(r.y0 - cap_rect.y0) < 6 or abs(r.y1 - cap_rect.y1) < 6)
+                and (0 <= r.x0 - cap_rect.x1 < 40 or 0 <= cap_rect.x0 - r.x1 < 40)]
+        if side and (box is None or box.height < max(s.height for s in side)):
+            box = side[0]
+            for s in side:
+                box |= s
+        elif box is None:  # 캡션이 그림 위인 원고형: 캡션 아래로 이어지는 그래픽(캡션 밑줄 빼고, 패널 사이 간격 60pt 이내, 다음 캡션 전까지)
+            bottom = min([c.y0 for c in caps_on_page if c.y0 >= cap_rect.y1] + [H - 30])
+            edge = cap_rect.y1
+            for r in sorted([r for r in gr if r.y0 >= cap_rect.y1 - 4 and cap_rect.y1 + 2 < r.y1 <= bottom + 2], key=lambda r: r.y0):
+                if r.y0 <= edge + 60:
+                    box = r if box is None else box | r
+                    edge = max(edge, r.y1)
+            words = {}  # 그래픽에 걸친 짧은 글자(축 이름·패널 이름, 25단어 이하. 본문 문단 제외). 블록 끝 빈 줄은 빼려고 단어로 테두리를 잰다
+            for w in page.get_text("words") if box else []:
+                r, k = words.get(w[5], (fitz.Rect(w[:4]), 0))
+                words[w[5]] = (r | w[:4], k + 1)
+            for b, k in words.values():
+                if k <= 25 and b.intersects(box + (-8, -8, 8, 8)) and b.y1 <= bottom + 2 and b.height < H / 2:
+                    box |= b
         if box is None:  # 그래픽이 없으면 캡션 위 본문 아닌 영역
             above = [b for b in blocks if b.y1 <= cap_rect.y0 - 2 and b.width > W * 0.35]
             y0 = max([b.y1 for b in above] + [top_limit])
