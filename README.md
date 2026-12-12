@@ -45,6 +45,7 @@ claude plugin update paper-agent@lin-papers
 | `/paper-agent:open` | 화면 열기 (http://localhost:8501) |
 | `/paper-agent:analyze` | 원문 있는 논문을 심층 분석. `/paper-agent:analyze 갭` 은 연구 갭·가설 찾기 |
 | `/paper-agent:journals` | 학회지 구독(프로젝트와 별개). `/paper-agent:journals 요약` 은 구독 학회지에 새로 실린 논문을 모두 받아 학회지별로 요약 |
+| `/paper-agent:frontier` | 탑저널 후속제언 지도. 상위 저널의 최근 논문을 모두 모아 연구 설계·한계·후속연구 제언을 원문 인용·쪽으로 뽑고, 그 제언에 응답하는 논문 아이디어와 하위 저널 투고 전략을 '모아보기' 탭에 정리. 다시 실행하면 새 논문·새로 원문이 생긴 논문만 추가 |
 
 화면 왼쪽 위에서 **논문 프로젝트**와 **학회지 구독**을 고르고, 오른쪽 위에서 프로젝트를 고릅니다.
 

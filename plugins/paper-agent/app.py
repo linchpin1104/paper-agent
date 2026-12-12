@@ -1280,7 +1280,7 @@ if sec == "모아보기":
                     help="분석 노트와 저자들의 향후 연구 제안, 내 메모로 연구 갭과 가설 후보를 찾습니다"):
             start_analysis(slug, [], "갭")
             st.rerun()
-    titles = {"design": "연구 설계 추천", "candidates": "갭·가설 후보", "matrix": "증거 매트릭스"}
+    titles = {"design": "연구 설계 추천", "candidates": "갭·가설 후보", "matrix": "증거 매트릭스", "frontier": "탑저널 후속제언 지도"}
     files = sorted(gdir.glob("*.md"), key=lambda f: (list(titles).index(f.stem) if f.stem in titles else 9, f.stem))
     for f in files:
         with st.expander(titles.get(f.stem, f.stem), expanded=f.stem == "design"):
