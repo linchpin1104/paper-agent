@@ -14,24 +14,39 @@ import fitz
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from db import connect, project_dir
 
-# 캡션: "Figure 1." "TABLE 2 |" "Table 3 Regression…"(번호 뒤 대문자) "Table A1 …". 본문 언급("Table 2 also …")과 "Table 8. Cont."·"Continued" 는 제외
-CAP = re.compile(r"^(?:Appendix\s+)?(FIGURE|Figure|Fig\.|TABLE|Table)\s*([A-Z]?\d+)(?:\s*[.:|]|\s+(?=[A-Z(]))(?!\s*Cont(?:\.|inued))", re.S)
-ROLE_HINTS = [("연구 모형", r"model|framework|hypothes|conceptual"),
-              ("주요 결과", r"result|coefficient|regression|structural|moderat|mediat|path|estimat|interaction|test"),
-              ("과정", r"protocol|process|procedure|stage|flow|design")]
+# 캡션: "Figure 1." "TABLE 2 |" "TABLE 1—" "Table 3 Regression…"(번호 뒤 대문자) "Appendix Table A1 …". 본문 언급("Table 2 also …" "Table 7 (A) reports …")은 제외
+CAP = re.compile(r"^(?:(?:Appendix|APPENDIX)\s+)?(FIGURE|Figure|Fig\.|TABLE|Table)\s*([A-Z]?\d+)(?:\s*[.:|—]|\s+(?=[A-Z(]))(?!\s*\(\w{1,4}\)\s+[a-z])", re.S)
+# 국문 캡션: "<표 2> …" "〈부표 1〉 …" "[그림 3] …" "표 1. …". 본문 언급("<표 3>은 …")은 괄호 뒤에 조사가 바로 붙어서 빠진다
+KCAP = re.compile(r"^(?:[<〈\[［]\s*)?(부표|표|그림)\s*([A-Z]?\d+(?:-\d+)?)\s*(?:[>〉\]］]|[.:])(?=\s|$)")
+CONT = re.compile(r"\W*(?:cont(?:\.|inued|'d)|계속)", re.I)  # 여러 쪽에 걸친 표의 이어지는 쪽: "Table 3. (continued)" "Table 8 Cont." "<표 3> 계속"
+ROLE_HINTS = [("연구 모형", r"model|framework|hypothes|conceptual|연구\s*모형|분석\s*틀|개념\s*틀|가설"),
+              ("주요 결과", r"result|coefficient|regression|structural|moderat|mediat|path|estimat|interaction|test|효과|회귀|추정|결과|검정"),
+              ("과정", r"protocol|process|procedure|stage|flow|design|절차|과정|흐름|단계")]
 ROLES = ["연구 모형", "주요 결과", "과정", "기타"]
 
 
 def check():
-    """캡션 정규식·가로 인쇄 쪽 회전 자체 점검: python figures.py check"""
+    """캡션 정규식(영문·국문·긴 캡션)·회전·그림 영역·머리글·이어지는 표·표 주석 자체 점검: python figures.py check"""
     cases = {"Table 3 Regression analysis.": "Table 3", "Table A1 Digital level.": "Table A1", "TABLE 1 | Fit": "TABLE 1",
              "Figure 1. Protocol": "Figure 1", "Appendix Table A1. Descriptive": "Table A1", "FIGURE 1 | Model": "FIGURE 1", "Fig. 2: Loop": "Fig. 2",
-             "Table 2 also highlights": None, "Figure 6 represents": None, "Table 8. Cont.": None, "Table 8 Cont.": None, "Table 8 Continued": None,
-             "FIGURE 3 Contrasts of predictive": "FIGURE 3"}
+             "Table 2 also highlights": None, "Figure 6 represents": None, "Table 7 (A) reports the first stage": None,
+             "FIGURE 3 Contrasts of predictive": "FIGURE 3", "TABLE 1—DESCRIPTIVE STATISTICS": "TABLE 1",  # KDI·AER: 줄표
+             "Appendix Figure A1. Cluster": "Figure A1", "APPENDIX TABLE A2. Shares": "TABLE A2",
+             "<표 2> 자영자 및 고용주의 소득 효과": "표 2", "<부표 1> 기술 통계": "부표 1", "[그림 1] 연구 모형": "그림 1",
+             "〈표 3-1〉 표본 구성": "표 3-1", "표 4. 회귀분석 결과": "표 4", "<표 3>은 여성 자영업자의": None, "표 1을 보면": None}
     for t, want in cases.items():
-        m = CAP.match(t)
+        m = CAP.match(t) or KCAP.match(t)
         got = f"{m.group(1)} {m.group(2)}" if m else None
         assert got == want, (t, got)
+    assert [guess_role(t) for t in ("<표 2> 자영자의 젠더에 따른 소득 효과", "[그림 1] 연구 모형", "<부표 1> 기술 통계")] == ["주요 결과", "연구 모형", "기타"]
+    for t, want in {"Table 3. (continued)": True, "Table 8. Cont.": True, "Table 8 Continued": True, "TABLE 2—CONTINUED": True,
+                    "<표 3> (계속)": True, "Table 3. Self-employment entry": False, "FIGURE 3 Contrasts of predictive": False}.items():
+        assert caption(t)[2] == want, (t, want)
+    # 캡션이 길어도(주석이 붙은 그림 캡션, 표 전체가 한 덩어리) 캡션이다 — 예전엔 600자 넘으면 버렸다
+    pg = fitz.open().new_page(width=540, height=700)
+    pg.draw_rect((60, 80, 480, 400), fill=(.8, .8, .8))
+    pg.insert_textbox((60, 410, 480, 600), "Figure 4. Parenthood effects by education. " + "These graphs show the normalized effects. " * 18, fontsize=9)
+    assert [label for label, *_ in page_items(pg)] == ["Figure 4"]
     print(f"캡션 점검 {len(cases)}건 통과")
     # 회전 점검: 옆으로 그린 표. 쪽에 /Rotate 90 이 걸려 있으면 보이는 쪽에선 바로 선 표 → rot 0 이어야 한다 (예전엔 90 을 한 번 더 돌려 잘렸다)
     for page_rot, want in ((90, 0), (0, 90)):
@@ -41,7 +56,7 @@ def check():
         for i, x in enumerate(range(80, 200, 14)):
             pg.insert_text((x, 560), f"row {i}   0.12   (0.03)   0.45", rotate=90)
         pg.set_rotation(page_rot)
-        [(label, _, r, _, rot)] = page_items(pg)
+        [(label, _, r, _, rot, _)] = page_items(pg)
         assert (label, rot) == ("Table 1", want), (page_rot, label, rot)
         box = pg.get_textbox(r)
         assert "Table 1" in box and "row 8" in box, (page_rot, r, box)  # 캡션부터 마지막 행까지 덮는다
@@ -61,11 +76,65 @@ def check():
         for _, pos, cap, g in items:
             pg.insert_text(pos, cap, fontsize=9)
             pg.draw_rect(g, fill=(.8, .8, .8))
-        got = {label: r for label, _, r, _, _ in page_items(pg)}
+        got = {label: r for label, _, r, _, _, _ in page_items(pg)}
         for label, _, cap, g in items:
             others = [fitz.Rect(o[3]) for o in items if o[0] != label]
             assert got[label].contains(fitz.Rect(g)) and not any(got[label].intersects(o) for o in others), (label, got[label])
     print("그림 영역 점검 3건 통과")
+    # 머리글: 쪽 위 머리글 로고(y 25–36)·머리글 밑줄(y 44)이 그림 위 경계에 붙지 않는다 (T&F·Sage)
+    doc = fitz.open()
+    pg = doc.new_page(width=540, height=700)
+    pg.draw_rect((83, 25, 94, 36), fill=(.2, .2, .8))
+    pg.draw_rect((49, 44, 431, 45), fill=(0, 0, 0))
+    pg.draw_rect((117, 65, 495, 300), fill=(.8, .8, .8))
+    pg.insert_text((77, 315), "Figure A2. Interaction of new fatherhood", fontsize=9)
+    [(_, _, r, _, _, _)] = page_items(pg)
+    assert r.y0 > 55 and r.contains(fitz.Rect(117, 65, 495, 300)), r
+    pg = fitz.open().new_page(width=540, height=700)  # 쪽 맨 위 표: 캡션 밑 윗선이 머리글 띠(위 7%) 안이어도 표는 끝까지 (Wiley)
+    pg.insert_text((45, 38), "TABLE 3 | Relationship between perceived and experienced", fontsize=9)
+    pg.draw_rect((45, 44, 500, 44.8), fill=(0, 0, 0))
+    assert pg.insert_textbox((50, 52, 500, 82), "Panel A: Negative discrimination perceived by respondents, share of answers in percent " * 2, fontsize=8) > 0
+    for i in range(6):
+        pg.insert_text((50, 100 + 14 * i), f"Answer {i}     90     8     2     100", fontsize=9)
+    [(_, _, r, _, _, _)] = page_items(pg)
+    assert r.y1 > 160, r
+    pg = fitz.open().new_page(width=540, height=700)  # 캡션이 짧은 이어지는 쪽: 표 윗선으로 폭이 넓어지면 캡션 폭 밖의 칸도 따라간다
+    pg.insert_text((45, 38), "TABLE 4 | (Continued)", fontsize=9)
+    pg.draw_rect((45, 44, 500, 44.8), fill=(0, 0, 0))
+    for i in range(6):
+        pg.insert_text((260, 60 + 14 * i), f"Quote {i}: she was working for a Board member", fontsize=9)
+    [(_, _, r, _, _, _)] = page_items(pg)
+    assert r.y1 > 130, r
+    pg = fitz.open().new_page(width=560, height=700)  # 두 단에 나란한 표: 왼쪽 표가 오른쪽 표로 번지지 않는다
+    for x, cap, row in ((43, "Table 2. Descriptive statistics", "{}. Narcissism (a = .77)   3.35 (3.04)   .213   .352"),
+                        (242, "Table 3. Coefficients for a model", "Term {}   4.82 (0.13)   35.98   .001")):
+        pg.insert_text((x, 280), cap, fontsize=9)
+        for i in range(4):
+            pg.insert_text((x, 300 + 14 * i), row.format(i), fontsize=9)
+    got = {label: r for label, _, r, *_ in page_items(pg)}
+    assert got["Table 2"].x1 < 241 and got["Table 2"].y1 > 340, got
+    # 여러 쪽 표: 이어지는 쪽마다 "(이어짐 p.N)" 으로 따로 나온다. 표시 없이 다른 쪽에 또 나온 그림 라벨(본문 언급)은 버린다.
+    # 표 바로 밑 긴 주석("Note: …")은 표에 들어간다
+    doc = fitz.open()
+    for cap in ("Table 3. Self-employment entry", "Table 3. (continued)", "Table 3 Continued", "Figure 1. Mentioned again",
+                "Table 3. Self-employment entry", "Table 3 Uncontrolled 0.329 0.012"):  # 같은 캡션 반복 = 이어짐, 다른 캡션 = 표 칸 글자
+        pg = doc.new_page(width=540, height=700)
+        pg.insert_text((60, 80), cap, fontsize=9)
+        for i in range(8):
+            pg.insert_text((60, 100 + 14 * i), f"Variable {i}     0.12     (0.03)     0.45", fontsize=9)
+    pg = doc[0]
+    pg.insert_textbox((60, 212, 480, 320), "Note: Standard errors in parentheses. " * 12, fontsize=9)  # 행과 11pt 띄움
+    pg.insert_text((60, 304), "5. Conclusion", fontsize=9)  # 주석 뒤 절 제목·본문 줄은 표가 아니다
+    pg.insert_text((60, 324), "This study examines how the earnings gap differs.", fontsize=9)
+    doc[1].insert_text((60, 226), "Self-employed women earn much less than the women who work in wage jobs.", fontsize=11)  # 주석 없는 표 뒤 본문 한 줄
+    doc.insert_page(0, text="Figure 1. Research model", fontsize=9)
+    got = [(pno, label) for pno, label, *_ in doc_items(doc)]
+    assert got == [(1, "Figure 1"), (2, "Table 3"), (3, "Table 3 (이어짐 p.3)"), (4, "Table 3 (이어짐 p.4)"), (6, "Table 3 (이어짐 p.6)")], got
+    r = next(r for _, label, _, r, *_ in doc_items(doc) if label == "Table 3")
+    assert "Note: Standard" in doc[1].get_textbox(r) and 270 < r.y1 < 290, r
+    r = next(r for _, label, _, r, *_ in doc_items(doc) if label == "Table 3 (이어짐 p.3)")
+    assert 195 < r.y1 < 212, r
+    print("머리글·쪽 맨 위 표·이어지는 쪽·표 주석 점검 통과")
 
 
 def guess_role(caption):
@@ -91,8 +160,8 @@ def region(page, cap_rect, kind, caps_on_page):
     if kind == "figure":
         gr = graphics(page)
         top_limit = max([c.y1 for c in caps_on_page if c.y1 <= cap_rect.y0] + [30])
-        g = [r for r in gr if r.y1 <= cap_rect.y0 + 4 and r.y0 >= top_limit - 2]
-        # 캡션 바로 위에서부터 위쪽으로 이어지는 그래픽만 (간격 40pt 이내)
+        # 캡션 바로 위에서부터 위쪽으로 이어지는 그래픽만 (간격 40pt 이내). 쪽 위 7% 안에서 끝나는 머리글 로고·머리글 밑줄은 뺀다
+        g = [r for r in gr if r.y1 <= cap_rect.y0 + 4 and r.y0 >= top_limit - 2 and r.y1 > H * 0.07]
         g.sort(key=lambda r: -r.y1)
         box, edge = None, cap_rect.y0
         for r in g:
@@ -138,43 +207,74 @@ def region(page, cap_rect, kind, caps_on_page):
             pass
         # 아래로 이어지는 행(텍스트·선)을 간격 14pt 이내까지 따라 내려간다
         texts = {tuple(fitz.Rect(b[:4])): b[4] for b in page.get_text("blocks")}
-        items = sorted([r for r in blocks + graphics(page)
-                        if r.y0 >= cap_rect.y1 - 1 and r.y1 <= nxt + 1 and r.x0 < box.x1 + 10 and r.x1 > box.x0 - 10],
-                       key=lambda r: r.y0)
-        edge = box.y1
+        items = sorted([r for r in blocks + graphics(page) if r.y0 >= cap_rect.y1 - 1 and r.y1 <= nxt + 1], key=lambda r: r.y0)
+        edge, noted = box.y1, False
+        lo, hi = box.x0 - 10, box.x1 + 10  # 처음 폭(캡션·표 인식)은 10pt 여유
         for it in items:
+            # 지금까지 잡은 폭 밖은 건너뛴다. 표 윗선처럼 넓은 것이 들어오면 폭이 넓어진다 (캡션이 짧은 "(Continued)" 쪽).
+            # 넓어진 폭엔 여유를 안 준다 (옆 단의 다른 표로 번지지 않게)
+            if not (it.x0 < max(hi, box.x1) and it.x1 > min(lo, box.x0)):
+                continue
             gap = it.y0 - edge
             t = texts.get(tuple(it), "")
             n = len(t)
             # 본문 문단 = 길고, 넓고, 한 줄이 길다. 표 칸은 줄이 짧다(칸마다 줄바꿈)
             wide_para = n > 400 and it.width > W * 0.4 and n / (t.count("\n") + 1) > 40
+            line = n >= 40 and "\n" not in t.strip() and it.width > W * 0.6  # 본문 한 줄 (국문 논문은 줄마다 블록이 따로)
             heading = t.strip().lower() in ("references", "acknowledgements", "acknowledgments", "appendix")
-            if gap > 40 or (gap > 10 and n > 80) or (gap > 3 and wide_para) or heading:
-                break
+            note = gap <= 14 and re.match(r"\s*(Notes?|Sources?|주|자료)\s*[:.]", t)  # 표 바로 밑 주석·출처는 길어도 표에 넣는다
+            # ponytail: 표 바로 밑 두 단 본문은 같은 높이 블록의 간격이 음수라 본문 판정을 피해 딸려 올 수 있다(표 자체는 온전).
+            # 행 단위로 재면 칸이 긴 질적 표가 잘려서 그대로 둔다
+            if not note and (gap > 40 or (gap > 10 and (n > 80 or line or noted)) or (gap > 3 and wide_para) or heading):
+                break  # 주석이 나왔으면 그 뒤 간격(10pt 넘게)에서 표가 끝난다
             box |= it
-            edge = max(edge, it.y1)
+            edge, noted = max(edge, it.y1), noted or bool(note)
         r = box
     r = fitz.Rect(r.x0 - 4, r.y0 - 4, r.x1 + 4, r.y1 + 4) & page.rect
     return r
 
 
+def caption(t):
+    """캡션 글이면 (kind, label, 이어지는 쪽인지, 캡션 시작 위치), 아니면 None."""
+    if m := CAP.match(t):
+        kind = "table" if m.group(1).lower().startswith("tab") else "figure"
+        label, start = f"{'Table' if kind == 'table' else 'Figure'} {m.group(2)}", m.start(1)  # "Appendix " 머리말은 캡션에서 뺀다
+    elif m := KCAP.match(t):
+        kind, label, start = "figure" if m.group(1) == "그림" else "table", f"{m.group(1)} {m.group(2)}", 0
+    else:
+        return None
+    return kind, label, bool(CONT.match(t, m.end())), start
+
+
 def page_items(page):
-    """한 쪽의 캡션별 (label, kind, rect, caption, rot)."""
+    """한 쪽의 캡션별 (label, kind, rect, caption, rot, 이어지는 쪽인지)."""
     # 가로 인쇄 쪽(/Rotate 90 등): 글자 좌표는 회전 전, 쪽 크기·렌더는 회전 후라 어긋난다 → 보이는 대로 좌표를 맞춘다
     page.remove_rotation()
     caps = []
     for b in page.get_text("blocks"):
         t = " ".join(b[4].split())
-        m = CAP.match(t)
-        if m and len(t) < 600:
-            caps.append((fitz.Rect(b[:4]), m, t[m.start(1):]))  # "Appendix " 머리말은 캡션에서 뺀다
+        if c := caption(t):
+            caps.append((fitz.Rect(b[:4]), c, t[c[3]:]))
     out = []
-    for rect, m, t in caps:
-        kind = "table" if m.group(1).lower().startswith("tab") else "figure"
-        label = f"{'Table' if kind == 'table' else 'Figure'} {m.group(2)}"
+    for rect, (kind, label, cont, _), t in caps:
         rot = 90 if rect.height > rect.width * 3 else 0  # 보이는 쪽에서도 옆으로 누운 표·그림만 세운다
-        out.append((label, kind, region(page, rect, kind, [c[0] for c in caps]), t, rot))
+        out.append((label, kind, region(page, rect, kind, [c[0] for c in caps]), t, rot, cont))
     return out
+
+
+def doc_items(doc):
+    """논문 전체의 (쪽, label, kind, rect, caption, rot, 이어지는 원래 라벨 또는 None).
+    앞 쪽에 나온 라벨이 "(continued)" 표시나 같은 캡션으로 또 나오면 이어지는 쪽 → "Table 3 (이어짐 p.20)" 로 따로 낸다.
+    표시 없이 캡션이 다르면(본문·표 칸의 언급, 부록에서 다시 시작한 번호) 버린다."""
+    first = {}  # 라벨 → (처음 나온 쪽, 캡션 앞부분)
+    for pno, page in enumerate(doc, 1):
+        for label, kind, r, t, rot, cont in page_items(page):
+            head = re.sub(r"\W", "", t.lower())[:40]
+            p0, h0 = first.setdefault(label, (pno, head))
+            if p0 == pno:
+                yield pno, label, kind, r, t, rot, None
+            elif cont or head == h0:
+                yield pno, f"{label} (이어짐 p.{pno})", kind, r, t, rot, label
 
 
 def detect(con, slug, pid):
@@ -182,13 +282,15 @@ def detect(con, slug, pid):
     doc = fitz.open(path)
     con.execute("DELETE FROM figures WHERE paper_id=? AND (note IS NULL OR note='')", (pid,))
     n = 0
-    for pno, page in enumerate(doc, 1):
-        for label, kind, r, t, rot in page_items(page):
-            if con.execute("SELECT 1 FROM figures WHERE paper_id=? AND label=?", (pid, label)).fetchone():
-                continue  # 사람이·에이전트가 손본 것은 유지
-            con.execute("INSERT INTO figures(paper_id,label,kind,page,x0,y0,x1,y1,caption,role,rot) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                        (pid, label, kind, pno, r.x0, r.y0, r.x1, r.y1, t[:400], guess_role(t), rot))
-            n += 1
+    for pno, label, kind, r, t, rot, of in doc_items(doc):
+        if con.execute("SELECT 1 FROM figures WHERE paper_id=? AND label=?", (pid, label)).fetchone():
+            continue  # 사람이·에이전트가 손본 것은 유지
+        role = guess_role(t)
+        if of and (parent := con.execute("SELECT caption, role FROM figures WHERE paper_id=? AND label=?", (pid, of)).fetchone()):
+            t, role = parent["caption"][:390] + " (이어짐)", parent["role"]  # 이어지는 쪽은 원래 캡션·역할을 물려받는다
+        con.execute("INSERT INTO figures(paper_id,label,kind,page,x0,y0,x1,y1,caption,role,rot) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (pid, label, kind, pno, r.x0, r.y0, r.x1, r.y1, t[:400], role, rot))
+        n += 1
     con.commit()
     print(f"#{pid} 그림·표 {n}개 탐지")
 
