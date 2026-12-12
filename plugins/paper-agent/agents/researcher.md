@@ -55,7 +55,7 @@ model: claude-opus-5-5
 **1) 원문 그림·표**
 - `pa figures.py detect --project {slug} --paper ID` → `figures.py list` 로 목록 확인
 - 캡션으로 연구 모형·주요 결과일 가능성이 있는 그림·표만(보통 2~4개) `pa figures.py png --project {slug} --id FID --out projects/{slug}/export/_figcheck/fFID.png` 로 잘라 **Read 로 직접 본다**. (폴더가 없으면 먼저 `mkdir -p`) 기술통계·적합도 같은 참고용 표는 보지 않고 캡션으로 역할만 정한다.
-- 잘림이 틀렸으면(머리글 섞임, 표 일부 누락) `figures.py set --id FID --bbox x0,y0,x1,y1` 로 고친다. 좌표는 PDF 포인트. `db.py text` 와 이미지로 경계를 판단한다.
+- 잘림이 틀렸으면(머리글 섞임, 표 일부 누락) `figures.py set --id FID --bbox x0,y0,x1,y1` 로, 누워 보이면 `--rot 90`·`--rot 0` 으로 고친다. detect 가 놓친 그림·표는 `figures.py add --paper ID --page N --bbox x0,y0,x1,y1 --label "Figure 3" --caption "캡션" --note "보여주는 것 1문장"` 으로 넣는다(경계를 모르면 쪽 전체로 넣고 png 로 본 뒤 set 으로 좁힌다). 좌표는 PDF 포인트, 화면에 보이는 쪽 기준. `db.py text` 와 이미지로 경계를 판단한다.
 - 역할을 정한다: `figures.py set --id FID --role "연구 모형|주요 결과|과정|기타" --note "이 그림·표가 보여주는 것 1문장"`
   - 연구 모형: 저자의 가설 모형·개념 틀 그림
   - 주요 결과: 가설 검정 결과표, 경로 계수가 표시된 모형, 조절·매개 효과 그래프, 리뷰의 핵심 클러스터·지도

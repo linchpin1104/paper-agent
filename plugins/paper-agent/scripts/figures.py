@@ -1,18 +1,21 @@
 """원문 그림·표 찾기와 잘라내기.
   python scripts/figures.py detect --project SLUG --paper ID        # 캡션 기준 자동 탐지 → figures 테이블 (다시 돌리면 덮어씀)
   python scripts/figures.py list   --project SLUG --paper ID
-  python scripts/figures.py set    --project SLUG --id FID [--role 연구 모형|주요 결과|과정|기타] [--bbox x0,y0,x1,y1] [--note "왜 중요한지"]
+  python scripts/figures.py set    --project SLUG --id FID [--role 연구 모형|주요 결과|과정|기타] [--bbox x0,y0,x1,y1] [--rot 0|90|270] [--note "왜 중요한지"]
+  python scripts/figures.py add    --project SLUG --paper ID --page N --bbox x0,y0,x1,y1 --label "Figure 3" --caption "..." --note "..." [--role ...] [--rot 90]
+                                   # detect 가 놓친 그림·표 추가. note 필수 (note 없는 항목은 다음 detect 때 지워진다)
   python scripts/figures.py png    --project SLUG --id FID --out x.png   # 잘라낸 이미지 저장 (눈으로 확인용)
   python scripts/figures.py sheet  --project SLUG --paper ID --out sheet.png  # 전체 그림·표 한 장 미리보기
-좌표는 PDF 포인트 단위 (쪽 왼쪽 위 0,0).
+좌표는 PDF 포인트 단위, 화면에 보이는 쪽 기준 (왼쪽 위 0,0). 가로 인쇄 쪽(/Rotate)도 보이는 대로 잰다.
+rot = 보이는 쪽에서도 옆으로 누운 표·그림을 세워 보여줄 각도.
 """
 import argparse, pathlib, re, sys
 import fitz
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from db import connect, project_dir
 
-# 캡션: "Figure 1." "TABLE 2 |" "Table 3 Regression…"(번호 뒤 대문자) "Table A1 …". 본문 언급("Table 2 also …")과 "Table 8. Cont." 는 제외
-CAP = re.compile(r"^(FIGURE|Figure|Fig\.|TABLE|Table)\s*([A-Z]?\d+)(?:\s*[.:|]|\s+(?=[A-Z(]))(?!\s*Cont)", re.S)
+# 캡션: "Figure 1." "TABLE 2 |" "Table 3 Regression…"(번호 뒤 대문자) "Table A1 …". 본문 언급("Table 2 also …")과 "Table 8. Cont."·"Continued" 는 제외
+CAP = re.compile(r"^(?:Appendix\s+)?(FIGURE|Figure|Fig\.|TABLE|Table)\s*([A-Z]?\d+)(?:\s*[.:|]|\s+(?=[A-Z(]))(?!\s*Cont(?:\.|inued))", re.S)
 ROLE_HINTS = [("연구 모형", r"model|framework|hypothes|conceptual"),
               ("주요 결과", r"result|coefficient|regression|structural|moderat|mediat|path|estimat|interaction|test"),
               ("과정", r"protocol|process|procedure|stage|flow|design")]
@@ -20,15 +23,30 @@ ROLES = ["연구 모형", "주요 결과", "과정", "기타"]
 
 
 def check():
-    """캡션 정규식 자체 점검: python figures.py check --project x"""
+    """캡션 정규식·가로 인쇄 쪽 회전 자체 점검: python figures.py check"""
     cases = {"Table 3 Regression analysis.": "Table 3", "Table A1 Digital level.": "Table A1", "TABLE 1 | Fit": "TABLE 1",
-             "Figure 1. Protocol": "Figure 1", "FIGURE 1 | Model": "FIGURE 1", "Fig. 2: Loop": "Fig. 2",
-             "Table 2 also highlights": None, "Figure 6 represents": None, "Table 8. Cont.": None, "Table 8 Cont.": None}
+             "Figure 1. Protocol": "Figure 1", "Appendix Table A1. Descriptive": "Table A1", "FIGURE 1 | Model": "FIGURE 1", "Fig. 2: Loop": "Fig. 2",
+             "Table 2 also highlights": None, "Figure 6 represents": None, "Table 8. Cont.": None, "Table 8 Cont.": None, "Table 8 Continued": None,
+             "FIGURE 3 Contrasts of predictive": "FIGURE 3"}
     for t, want in cases.items():
         m = CAP.match(t)
         got = f"{m.group(1)} {m.group(2)}" if m else None
         assert got == want, (t, got)
     print(f"캡션 점검 {len(cases)}건 통과")
+    # 회전 점검: 옆으로 그린 표. 쪽에 /Rotate 90 이 걸려 있으면 보이는 쪽에선 바로 선 표 → rot 0 이어야 한다 (예전엔 90 을 한 번 더 돌려 잘렸다)
+    for page_rot, want in ((90, 0), (0, 90)):
+        doc = fitz.open()
+        pg = doc.new_page(width=400, height=600)
+        pg.insert_text((60, 560), "Table 1. Sideways regression results", rotate=90)
+        for i, x in enumerate(range(80, 200, 14)):
+            pg.insert_text((x, 560), f"row {i}   0.12   (0.03)   0.45", rotate=90)
+        pg.set_rotation(page_rot)
+        [(label, _, r, _, rot)] = page_items(pg)
+        assert (label, rot) == ("Table 1", want), (page_rot, label, rot)
+        box = pg.get_textbox(r)
+        assert "Table 1" in box and "row 8" in box, (page_rot, r, box)  # 캡션부터 마지막 행까지 덮는다
+        render(doc, 1, r, rot, 1)
+    print("회전 점검 2건 통과")
 
 
 def guess_role(caption):
@@ -98,26 +116,34 @@ def region(page, cap_rect, kind, caps_on_page):
     return r
 
 
+def page_items(page):
+    """한 쪽의 캡션별 (label, kind, rect, caption, rot)."""
+    # 가로 인쇄 쪽(/Rotate 90 등): 글자 좌표는 회전 전, 쪽 크기·렌더는 회전 후라 어긋난다 → 보이는 대로 좌표를 맞춘다
+    page.remove_rotation()
+    caps = []
+    for b in page.get_text("blocks"):
+        t = " ".join(b[4].split())
+        m = CAP.match(t)
+        if m and len(t) < 600:
+            caps.append((fitz.Rect(b[:4]), m, t[m.start(1):]))  # "Appendix " 머리말은 캡션에서 뺀다
+    out = []
+    for rect, m, t in caps:
+        kind = "table" if m.group(1).lower().startswith("tab") else "figure"
+        label = f"{'Table' if kind == 'table' else 'Figure'} {m.group(2)}"
+        rot = 90 if rect.height > rect.width * 3 else 0  # 보이는 쪽에서도 옆으로 누운 표·그림만 세운다
+        out.append((label, kind, region(page, rect, kind, [c[0] for c in caps]), t, rot))
+    return out
+
+
 def detect(con, slug, pid):
     path = project_dir(slug) / con.execute("SELECT pdf_path FROM papers WHERE id=?", (pid,)).fetchone()["pdf_path"]
     doc = fitz.open(path)
     con.execute("DELETE FROM figures WHERE paper_id=? AND (note IS NULL OR note='')", (pid,))
     n = 0
     for pno, page in enumerate(doc, 1):
-        caps = []
-        for b in page.get_text("blocks"):
-            t = " ".join(b[4].split())
-            m = CAP.match(t)
-            if m and len(t) < 600:
-                caps.append((fitz.Rect(b[:4]), m, t))
-        cap_rects = [c[0] for c in caps]
-        for rect, m, t in caps:
-            kind = "table" if m.group(1).lower().startswith("tab") else "figure"
-            label = f"{'Table' if kind == 'table' else 'Figure'} {m.group(2)}"
+        for label, kind, r, t, rot in page_items(page):
             if con.execute("SELECT 1 FROM figures WHERE paper_id=? AND label=?", (pid, label)).fetchone():
                 continue  # 사람이·에이전트가 손본 것은 유지
-            r = region(page, rect, kind, cap_rects)
-            rot = 90 if rect.height > rect.width * 3 else 0  # 옆으로 인쇄된 표·그림은 세워서 보여준다
             con.execute("INSERT INTO figures(paper_id,label,kind,page,x0,y0,x1,y1,caption,role,rot) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                         (pid, label, kind, pno, r.x0, r.y0, r.x1, r.y1, t[:400], guess_role(t), rot))
             n += 1
@@ -125,27 +151,36 @@ def detect(con, slug, pid):
     print(f"#{pid} 그림·표 {n}개 탐지")
 
 
+def render(doc, pno, clip, rot, zoom):
+    page = doc[pno - 1]
+    page.remove_rotation()  # detect 와 같은 좌표계. 회전 없는 쪽에선 아무 일도 안 한다
+    if not rot:
+        return page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip).tobytes("png")
+    out = fitz.open()  # 돌린 표: 새 쪽에 회전해 붙인 뒤 렌더
+    pg = out.new_page(width=clip.height, height=clip.width)
+    pg.show_pdf_page(pg.rect, doc, pno - 1, clip=clip, rotate=-rot)
+    return pg.get_pixmap(matrix=fitz.Matrix(zoom, zoom)).tobytes("png")
+
+
 def crop_png(con, slug, fid, zoom=2.0):
     f = con.execute("SELECT f.*, p.pdf_path FROM figures f JOIN papers p ON p.id=f.paper_id WHERE f.id=?", (fid,)).fetchone()
-    clip = fitz.Rect(f["x0"], f["y0"], f["x1"], f["y1"])
     with fitz.open(project_dir(slug) / f["pdf_path"]) as doc:
-        if not f["rot"]:
-            return doc[f["page"] - 1].get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip).tobytes("png")
-        out = fitz.open()  # 돌린 표: 새 쪽에 회전해 붙인 뒤 렌더
-        pg = out.new_page(width=clip.height, height=clip.width)
-        pg.show_pdf_page(pg.rect, doc, f["page"] - 1, clip=clip, rotate=-f["rot"])
-        return pg.get_pixmap(matrix=fitz.Matrix(zoom, zoom)).tobytes("png")
+        return render(doc, f["page"], fitz.Rect(f["x0"], f["y0"], f["x1"], f["y1"]), f["rot"], zoom)
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["detect", "list", "set", "png", "sheet", "check"])
+    ap.add_argument("cmd", choices=["detect", "list", "set", "add", "png", "sheet", "check"])
     ap.add_argument("--project")
     ap.add_argument("--paper", type=int)
     ap.add_argument("--id", type=int)
     ap.add_argument("--role", choices=ROLES)
     ap.add_argument("--bbox")
     ap.add_argument("--note")
+    ap.add_argument("--page", type=int)
+    ap.add_argument("--label")
+    ap.add_argument("--caption")
+    ap.add_argument("--rot", type=int, choices=[0, 90, 270])
     ap.add_argument("--out")
     a = ap.parse_args()
     if a.cmd == "check":
@@ -165,8 +200,19 @@ def main():
             con.execute("UPDATE figures SET x0=?,y0=?,x1=?,y1=? WHERE id=?", (x0, y0, x1, y1, a.id))
         if a.note:
             con.execute("UPDATE figures SET note=? WHERE id=?", (a.note, a.id))
+        if a.rot is not None:
+            con.execute("UPDATE figures SET rot=? WHERE id=?", (a.rot, a.id))
         con.commit()
         print("ok")
+    elif a.cmd == "add":
+        if not all([a.paper, a.page, a.bbox, a.label, a.caption, a.note]):
+            sys.exit("add 에는 --paper --page --bbox --label --caption --note 가 모두 필요합니다")
+        x0, y0, x1, y1 = map(float, a.bbox.split(","))
+        kind = "table" if a.label.lower().startswith("tab") else "figure"
+        cur = con.execute("INSERT INTO figures(paper_id,label,kind,page,x0,y0,x1,y1,caption,role,note,rot) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (a.paper, a.label, kind, a.page, x0, y0, x1, y1, a.caption, a.role or guess_role(a.caption), a.note, a.rot or 0))
+        con.commit()
+        print(f"id {cur.lastrowid}")
     elif a.cmd == "png":
         pathlib.Path(a.out).write_bytes(crop_png(con, a.project, a.id))
         print(a.out)
