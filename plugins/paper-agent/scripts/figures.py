@@ -30,7 +30,7 @@ ROLES = ["연구 모형", "주요 결과", "과정", "기타"]
 
 
 def check():
-    """캡션 정규식(영문·국문·긴 캡션)·회전·그림 영역·머리글·이어지는 표·표 주석 자체 점검: python figures.py check"""
+    """캡션 정규식(영문·국문·긴 캡션)·회전·그림 영역·머리글·이어지는 표·표 주석·스캔본/JF/ETP 표 자체 점검: python figures.py check"""
     cases = {"Table 3 Regression analysis.": "Table 3", "Table A1 Digital level.": "Table A1", "TABLE 1 | Fit": "Table 1",
              "Figure 1. Protocol": "Figure 1", "Appendix Table A1. Descriptive": "Table A1", "FIGURE 1 | Model": "Figure 1", "Fig. 2: Loop": "Figure 2",
              "Table 2 also highlights": None, "Figure 6 represents": None, "Table 7 (A) reports the first stage": None,
@@ -155,6 +155,71 @@ def check():
     r = next(r for _, label, _, r, *_ in doc_items(doc) if label == "Table 3 (이어짐 p.3)")
     assert 195 < r.y1 < 212, r
     print("머리글·쪽 맨 위 표·이어지는 쪽·표 주석 점검 통과")
+    # 스캔본·JF·ETP 표 따라가기, 스캔본 그림
+    para = "quently, over time self-employed workers are\nmore likely to have experienced previous\nspells of unemployment than are wage work-\ners."
+    pg = fitz.open().new_page(width=516, height=760)  # 스캔본 표: 머리 행(줄 짧음)·각주의 OCR 이 늘린 낱말(옆 단까지)
+    pg.insert_text((61, 95), "TABLE 3-ESTIMATED SURVIVAL AND HAZARD RATES", fontsize=7)
+    for i, row in enumerate(("Survival Hazard", "Self-Employment Rate Rateb", "Duration in Years (Percent) (Percent)")):
+        pg.insert_text((56, 122 + 9 * i), row, fontsize=7)
+    for i in range(15):
+        pg.insert_text((56, 156 + 9 * i), f"{2 * i} {100 - 3 * i}.4 {i + 1}.3", fontsize=7)
+    pg.insert_text((60, 300), "a Based on", fontsize=7)
+    pg.insert_text((100, 300), "estimates", fontsize=7, morph=(fitz.Point(100, 300), fitz.Matrix(6, 1)))  # x 100–320
+    pg.insert_text((60, 309), "procedure using LIMDEP.", fontsize=7)
+    assert pg.insert_textbox((270, 85, 460, 400), (para + "\n") * 6, fontsize=9) > 0 and pg.insert_textbox((56, 330, 250, 450), para, fontsize=9) > 0
+    [(_, _, r, *_)] = page_items(pg)
+    assert r.y1 > 310 and r.x1 < 265, r
+    # 스캔본 표: 한 행이 한 줄인 넓은 OCR 블록(영숫자 중 숫자 많음, ".22** (-.29)***" 처럼 기호가 섞여도)은 본문 문단이 아니다. 쪽 밑 JSTOR 안내문에서 멈춘다
+    pg = fitz.open().new_page(width=516, height=760)
+    pg.insert_text((147, 90), "TABLE 4-PROBABILITY OF ENTERING SELF-EMPLOYMENT", fontsize=7)
+    assert pg.insert_textbox((104, 96, 420, 260), f"Two Children{'     .22** (-.29)***' * 5}\n" * 14, fontsize=7) > 0
+    assert pg.insert_textbox((150, 280, 370, 310), "This content downloaded from\n163.152.9.100 on Sat, 12 Dec 2026 13:11:36 UTC", fontsize=7) > 0
+    [(_, _, r, *_)] = page_items(pg)
+    assert 200 < r.y1 < 278, r
+    pg = fitz.open().new_page(width=486, height=720)  # JF: "This table" 로 시작하지 않는 설명 문단도 바로 밑에 표 윗선이 있으면 표에 넣는다
+    pg.insert_text((210, 80), "Table I", fontsize=9)
+    pg.insert_text((150, 90), "Descriptive Statistics of Emails", fontsize=10)
+    assert pg.insert_textbox((66, 96, 424, 230), "Panel A reports descriptive statistics for the emails about featured start-ups. " * 12, fontsize=8) > 0
+    y = max(b[3] for b in pg.get_text("blocks")) + 5  # 설명 문단 바로 밑 표 윗선
+    pg.draw_line((66, y), (424, y))
+    for i in range(8):
+        pg.insert_text((66, y + 14 + 12 * i), f"Emails {i}     16,981     149     86     264", fontsize=8)
+    [(_, _, r, *_)] = page_items(pg)
+    assert r.y1 > y + 90, (r, y)
+    pg = fitz.open().new_page(width=486, height=702)  # ETP: 칸마다 줄을 바꾼 표 몸통(80자 넘지만 줄이 짧다), 좁은 단 본문(끝줄이 짧다)에서 멈춤
+    pg.insert_text((127, 45), "Table 1", fontsize=9)
+    pg.insert_text((127, 66), "Masculinity Words Compared to Entrepreneur Words", fontsize=9)
+    pg.insert_text((127, 100), "Bem's masculinity words      Entrepreneur", fontsize=8)
+    assert pg.insert_textbox((127, 120, 345, 330), "Self-reliant\nSelf-centered, internal locus of\ncontrol, self-efficacious,\n" * 6, fontsize=8) > 0
+    assert pg.insert_textbox((127, 360, 330, 450), para, fontsize=9) > 0
+    [(_, _, r, *_)] = page_items(pg)
+    assert 300 < r.y1 < 355, r
+    pg = fitz.open().new_page(width=486, height=720)  # JF: 캡션 밑 설명 문단 → 표 행, 표 뒤 절 제목은 빼고(밑이 좁은 단 본문) 멈춤
+    pg.insert_text((210, 80), "Table IV", fontsize=9)
+    pg.insert_text((150, 90), "Investor Response to Randomized Emails", fontsize=10)
+    assert pg.insert_textbox((66, 96, 424, 230), "This table reports regression results of investor responses to the featured emails. " * 10, fontsize=8) > 0
+    for i in range(8):
+        pg.insert_text((66, 245 + 12 * i), f"Variable {i}     0.022**     0.023**     0.162**     0.172**", fontsize=8)
+    pg.insert_text((202, 360), "IV. Main Results", fontsize=10)
+    assert pg.insert_textbox((66, 368, 300, 560), "The baseline regression model presented in Table 4 was used to test the hypothesis. " * 4, fontsize=10) > 0
+    [(_, _, r, *_)] = page_items(pg)
+    assert 330 < r.y1 < 345, r
+    pg = fitz.open().new_page(width=486, height=720)  # 표 칸 소제목("B. Firm characteristics") 뒤가 표 행이면 그대로 따라감
+    pg.insert_text((66, 80), "Table 2. Summary statistics", fontsize=9)
+    for i in range(3):
+        pg.insert_text((66, 100 + 12 * i), f"Variable {i}     0.022     0.023", fontsize=8)
+        pg.insert_text((66, 162 + 12 * i), f"Firm variable {i}     0.022     0.023", fontsize=8)
+    pg.insert_text((66, 150), "B. Firm characteristics", fontsize=8)
+    [(_, _, r, *_)] = page_items(pg)
+    assert r.y1 > 185, r
+    pg = fitz.open().new_page(width=396, height=676)  # 스캔본 그림(그래픽 없음): 캡션 위 OCR 잡음("~~~…")·축 눈금은 본문이 아니다
+    pg.insert_text((42, 52), "996 JOURNAL OF POLITICAL ECONOMY", fontsize=9)
+    pg.insert_text((90, 170), "~~~~~......,.......... ....... ..........~~~~~......", fontsize=9)
+    pg.insert_text((90, 200), "0  10  20  30  40  50  60  70  80  90  100", fontsize=9)
+    pg.insert_text((187, 225), "FIG. 1", fontsize=8)
+    [(_, _, r, *_)] = page_items(pg)
+    assert r.y0 < 70, r
+    print("스캔본·JF·ETP 표 따라가기·스캔본 그림 점검 통과")
 
 
 def guess_role(caption):
@@ -170,13 +235,33 @@ def graphics(page):
     return [r for r in rects if r.width < page.rect.width * 0.98 or r.height < page.rect.height * 0.9]
 
 
+def text_blocks(page):
+    """글자 블록 {rect: text}. 스캔본 OCR 이 옆으로 늘려 놓은 낱말(글자당 폭이 줄 높이의 1.5배 넘음, 옆 단·쪽 밖까지 퍼짐)은 가로 테두리에서 뺀다"""
+    words = {}
+    for w in page.get_text("words"):
+        words.setdefault(w[5], []).append(fitz.Rect(w[:4]) if w[2] - w[0] <= 1.5 * (w[3] - w[1]) * len(w[4]) else None)
+    out = {}
+    for b in page.get_text("blocks"):
+        r, ws = fitz.Rect(b[:4]), words.get(b[5], [])
+        if None in ws and any(ws):
+            r.x0, r.x1 = min(w.x0 for w in ws if w), max(w.x1 for w in ws if w)
+        out[tuple(r)] = b[4]
+    return out
+
+
+def numeric(t):
+    """영숫자 중 숫자가 30% 넘는 글(표 행 ".72***" "(.19)", 축 눈금). 본문은 연도·쪽수·통계가 있어도 15% 안팎"""
+    return sum(c.isdigit() for c in t) > 0.3 * sum(c.isalnum() for c in t)
+
+
 def region(page, cap_rect, kind, caps_on_page):
     """캡션 위치로 그림(보통 캡션 위, 옆 캡션이면 옆, 위에 아무것도 없으면 아래)·표(캡션 아래) 영역 추정."""
     W, H = page.rect.width, page.rect.height
     if cap_rect.height > cap_rect.width * 3:  # 세로로 돌린 표·그림 → 캡션부터 오른쪽 끝까지
         return fitz.Rect(cap_rect.x0 - 6, 20, W - 20, H - 20)
     col = fitz.Rect(min(cap_rect.x0, 40), 0, W - 30, H) if cap_rect.x0 > W * 0.4 else fitz.Rect(30, 0, W - 30, H)
-    blocks = [fitz.Rect(b[:4]) for b in page.get_text("blocks")]
+    texts = text_blocks(page)
+    blocks = [fitz.Rect(r) for r in texts]
     if kind == "figure":
         gr = graphics(page)
         top_limit = max([c.y1 for c in caps_on_page if c.y1 <= cap_rect.y0] + [30])
@@ -210,8 +295,9 @@ def region(page, cap_rect, kind, caps_on_page):
             for b, k in words.values():
                 if k <= 25 and b.intersects(box + (-8, -8, 8, 8)) and b.y1 <= bottom + 2 and b.height < H / 2:
                     box |= b
-        if box is None:  # 그래픽이 없으면 캡션 위 본문 아닌 영역
-            above = [b for b in blocks if b.y1 <= cap_rect.y0 - 2 and b.width > W * 0.35]
+        if box is None:  # 그래픽이 없으면 캡션 위 본문 아닌 영역. 글자가 반도 안 되는 블록(스캔본 그림의 OCR 잡음 "~~~…", 축 눈금)은 본문이 아니다
+            above = [b for b in blocks if b.y1 <= cap_rect.y0 - 2 and b.width > W * 0.35
+                     and 2 * sum(c.isalpha() for c in texts[tuple(b)]) > len("".join(texts[tuple(b)].split()))]
             y0 = max([b.y1 for b in above] + [top_limit])
             box = fitz.Rect(col.x0, y0, col.x1, cap_rect.y0)
         r = box | cap_rect
@@ -226,9 +312,9 @@ def region(page, cap_rect, kind, caps_on_page):
         except Exception:
             pass
         # 아래로 이어지는 행(텍스트·선)을 간격 14pt 이내까지 따라 내려간다
-        texts = {tuple(fitz.Rect(b[:4])): b[4] for b in page.get_text("blocks")}
-        items = sorted([r for r in blocks + graphics(page) if r.y0 >= cap_rect.y1 - 1 and r.y1 <= nxt + 1], key=lambda r: r.y0)
-        edge, noted = box.y1, False
+        gr = graphics(page)
+        items = sorted([r for r in blocks + gr if r.y0 >= cap_rect.y1 - 1 and r.y1 <= nxt + 1], key=lambda r: r.y0)
+        edge, noted, back = box.y1, False, None
         lo, hi = box.x0 - 10, box.x1 + 10  # 처음 폭(캡션·표 인식)은 10pt 여유
         for it in items:
             # 지금까지 잡은 폭 밖은 건너뛴다. 표 윗선처럼 넓은 것이 들어오면 폭이 넓어진다 (캡션이 짧은 "(Continued)" 쪽).
@@ -237,16 +323,32 @@ def region(page, cap_rect, kind, caps_on_page):
                 continue
             gap = it.y0 - edge
             t = texts.get(tuple(it), "")
-            n = len(t)
-            # 본문 문단 = 길고, 넓고, 한 줄이 길다. 표 칸은 줄이 짧다(칸마다 줄바꿈)
-            wide_para = n > 400 and it.width > W * 0.4 and n / (t.count("\n") + 1) > 40
-            line = n >= 40 and "\n" not in t.strip() and it.width > W * 0.6  # 본문 한 줄 (국문 논문은 줄마다 블록이 따로)
-            heading = t.strip().lower() in ("references", "acknowledgements", "acknowledgments", "appendix")
+            n, num = len(t), numeric(t)
+            # 본문 문단 = 길고, 넓고, 한 줄이 길다. 표 칸은 줄이 짧다(칸마다 줄바꿈). 숫자가 많으면 한 행이 한 줄인 표(스캔본 OCR)
+            wide_para = n > 400 and it.width > W * 0.4 and n / (t.count("\n") + 1) > 40 and not num
+            line = n >= 40 and "\n" not in t.strip() and it.width > W * 0.6 and not num  # 본문 한 줄 (국문 논문은 줄마다 블록이 따로)
+            # 80자 넘는 블록도 줄이 대개 짧으면(줄 길이 중앙값 35자 이하, 한글은 두 자로 셈) 본문이 아니라 표 칸이다 (ETP 표 몸통, 스캔본 표 머리 행).
+            # 평균을 쓰면 좁은 단 본문의 짧은 끝줄에 끌려 내려간다
+            lens = sorted(len(x.strip()) + sum("가" <= c <= "힣" for c in x) for x in t.splitlines() if x.strip()) or [0]
+            para = n > 80 and not num and lens[len(lens) // 2] > 35
+            # 절 제목, 스캔본 쪽 밑 JSTOR 안내문(IP·날짜 숫자가 많아 표 행처럼 보인다)
+            heading = t.strip().lower() in ("references", "acknowledgements", "acknowledgments", "appendix") or t.lstrip().startswith(
+                ("This content downloaded from", "All use subject to"))
             note = gap <= 14 and re.match(r"\s*(Notes?|Sources?|주|자료)\s*[:.]", t)  # 표 바로 밑 주석·출처는 길어도 표에 넣는다
+            # 표 설명 문단: "This table reports …"(캡션 밑·표 밑 어디든, JF·JFE·RFS), 또는 캡션 바로 밑(30pt 안)이고 바로 아래에 그 폭만 한 표 윗선 ("Panel A reports …")
+            desc = gap <= 10 and (re.match(r"\s*This table\b", t) or it.y0 - cap_rect.y1 < 30 and any(
+                g.height < 3 and g.width >= it.width * 0.8 and 0 <= g.y0 - it.y1 <= 14 for g in gr))
             # ponytail: 표 바로 밑 두 단 본문은 같은 높이 블록의 간격이 음수라 본문 판정을 피해 딸려 올 수 있다(표 자체는 온전).
             # 행 단위로 재면 칸이 긴 질적 표가 잘려서 그대로 둔다
-            if not note and (gap > 40 or (gap > 10 and (n > 80 or line or noted)) or (gap > 3 and wide_para) or heading):
+            # 표 뒤 절 제목("IV. Main Results") 바로 밑이 본문이면 간격이 작아도(좁은 단) 표가 끝났고, 절 제목도 뺀다
+            # (같은 행에 나란한 표 칸은 간격이 음수라 해당 안 됨)
+            if back and gap > -2 and (para or line or wide_para):
+                box = back
+                break
+            if not (note or desc) and (gap > 40 or (gap > 10 and (para or line or noted)) or (gap > 3 and wide_para) or heading):
                 break  # 주석이 나왔으면 그 뒤 간격(10pt 넘게)에서 표가 끝난다
+            # 10pt 넘게 떨어진 한 줄 절 제목: 바로 뒤가 본문이면 위에서 되돌린다 (표 칸 "A. Firm characteristics" 는 뒤가 표라 그대로)
+            back = fitz.Rect(box) if gap > 10 and re.fullmatch(r"\s*(?:[IVX]+|[A-H]|\d+)\.(?:\d+\.?)*\s+[A-Z][A-Za-z ,:'’-]{0,60}\s*", t) else None
             box |= it
             edge, noted = max(edge, it.y1), noted or bool(note)
         r = box

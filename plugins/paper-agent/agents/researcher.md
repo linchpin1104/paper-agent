@@ -57,7 +57,7 @@ model: claude-opus-5-5
 - 캡션으로 연구 모형·주요 결과일 가능성이 있는 그림·표만(보통 2~4개) `pa figures.py png --project {slug} --id FID --out projects/{slug}/export/_figcheck/fFID.png` 로 잘라 **Read 로 직접 본다**. (폴더가 없으면 먼저 `mkdir -p`) 기술통계·적합도 같은 참고용 표는 보지 않고 캡션으로 역할만 정한다.
 - 잘림이 틀렸으면(머리글 섞임, 표 일부 누락) `figures.py set --id FID --bbox x0,y0,x1,y1` 로, 누워 보이면 `--rot 90`·`--rot 0` 으로 고친다. detect 가 놓친 그림·표는 `figures.py add --paper ID --page N --bbox x0,y0,x1,y1 --label "Figure 3" --caption "캡션" --note "보여주는 것 1문장"` 으로 넣는다(경계를 모르면 쪽 전체로 넣고 png 로 본 뒤 set 으로 좁힌다). 좌표는 PDF 포인트, 화면에 보이는 쪽 기준. `db.py text` 와 이미지로 경계를 판단한다.
 - 캡션 칸에 본문 문장이 들어갔거나 캡션이 "Figure 1." 처럼 잘렸으면 `figures.py set --id FID --caption "원문 캡션"` 으로, 쪽이 틀렸으면 `--page N --bbox ...` 로 고친다(sqlite 로 직접 고치지 않는다). 손본 항목엔 `--note` 를 꼭 넣는다 — note 가 빈 항목은 다음 detect 때 지워진다.
-- 스캔본(JSTOR 쪽 이미지 + OCR 글자)은 캡션은 잡히지만 영역이 짧게(캡션 줄·표 머리만) 잡히기 쉽다. 스캔본은 잡힌 그림·표를 모두 png 로 보고 `set --bbox` 로 넓힌다.
+- 스캔본(JSTOR 쪽 이미지 + OCR 글자)은 표는 대개 끝(주석)까지 잡히지만, 그림은 그래픽 경계가 없어 그림 안 글자(곡선 이름 등)에서 위 경계가 멈출 수 있다. 스캔본은 잡힌 그림·표를 모두 png 로 보고 짧으면 `set --bbox` 로 넓힌다.
 - 여러 쪽에 걸친 표는 이어지는 쪽이 `Table 3 (이어짐 p.20)` 처럼 따로 잡히고 원래 표의 캡션·역할을 물려받는다. 원래 표의 역할을 바꾸면 이어지는 쪽도 같이 바꾼다. 국문 캡션(`<표 2>`·`<부표 1>`·`[그림 1]`)은 라벨이 `표 2`·`부표 1`·`그림 1` 이다. 표·그림이 이미지로 붙어 캡션 글자가 없는 쪽은 detect 가 못 잡는다 — `db.py text` 의 본문 언급("<표 1> 참조", "Table 4 shows")과 list 를 대조해 빠진 번호를 add 로 넣는다.
 - 역할을 정한다: `figures.py set --id FID --role "연구 모형|주요 결과|과정|기타" --note "이 그림·표가 보여주는 것 1문장"`
   - 연구 모형: 저자의 가설 모형·개념 틀 그림
