@@ -758,7 +758,8 @@ def paper_list():
                                       for i, r in enumerate(todo, 1)))
                 st.download_button(f"브라우저 에이전트용 목록 받기 ({len(todo)}편)", brief, file_name=f"{slug}_원문받기.txt",
                                    width="stretch", help="Aside 같은 브라우저 에이전트에 이 파일 내용을 그대로 붙여 넣으면 됩니다")
-            dl = pathlib.Path.home() / "Downloads"
+            # launchd 로 상시 띄운 화면은 ~/Downloads 를 읽으면 macOS 접근 허락 창을 기다리며 멈춘다. 그때는 받은 PDF 폴더를 따로 준다
+            dl = pathlib.Path(os.environ.get("PAPER_AGENT_INBOX") or pathlib.Path.home() / "Downloads").expanduser()
             recent = [f for f in dl.glob("*.pdf") if time.time() - f.stat().st_mtime < 3 * 86400] if dl.exists() else []
             if st.button(f"다운로드 폴더에서 가져오기 (최근 3일 PDF {len(recent)}개)", width="stretch", disabled=not recent,
                          help="최근 3일 사이 다운로드 폴더에 받은 PDF 를 DOI·제목으로 이 프로젝트의 논문에 맞춰 붙입니다. "
