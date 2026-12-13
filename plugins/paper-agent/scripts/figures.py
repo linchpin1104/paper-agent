@@ -2,6 +2,7 @@
   python scripts/figures.py detect --project SLUG --paper ID        # 캡션 기준 자동 탐지 → figures 테이블 (다시 돌리면 덮어씀)
   python scripts/figures.py list   --project SLUG --paper ID
   python scripts/figures.py set    --project SLUG --id FID [--role 연구 모형|주요 결과|과정|기타] [--bbox x0,y0,x1,y1] [--rot 0|90|270] [--note "왜 중요한지"]
+                                   [--caption "원문 캡션"] [--page N]   # 캡션 칸에 본문이 들어갔거나 캡션이 잘렸을 때, 쪽이 틀렸을 때
   python scripts/figures.py add    --project SLUG --paper ID --page N --bbox x0,y0,x1,y1 --label "Figure 3" --caption "..." --note "..." [--role ...] [--rot 90]
                                    # detect 가 놓친 그림·표 추가. note 필수 (note 없는 항목은 다음 detect 때 지워진다)
   python scripts/figures.py png    --project SLUG --id FID --out x.png   # 잘라낸 이미지 저장 (눈으로 확인용)
@@ -14,8 +15,11 @@ import fitz
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from db import connect, project_dir
 
-# 캡션: "Figure 1." "TABLE 2 |" "TABLE 1—" "Table 3 Regression…"(번호 뒤 대문자) "Appendix Table A1 …". 본문 언급("Table 2 also …" "Table 7 (A) reports …")은 제외
-CAP = re.compile(r"^(?:(?:Appendix|APPENDIX)\s+)?(FIGURE|Figure|Fig\.|TABLE|Table)\s*([A-Z]?\d+)(?:\s*[.:|—]|\s+(?=[A-Z(]))(?!\s*\(\w{1,4}\)\s+[a-z])", re.S)
+# 캡션: "Figure 1." "TABLE 2 |" "TABLE 1—" "Table 3 Regression…"(번호 뒤 대문자) "Appendix Table A1 …".
+# 스캔본(JSTOR OCR): "TABLE 4-PROBABILITY"(줄표가 하이픈으로) "TABLE I"(로마 숫자. 라벨도 원문대로 "Table I") "FIGuRE 1" "TABLE A"(부록) "FIG. 1"(캡션 문구 없음).
+# 본문 언급("Table 2 also …" "Table 7 (A) reports …" "Table 1 (brought to … ) shows" "Figure A.2 illustrates")·자리표시("TABLE 1 ABOUT HERE")는 제외
+CAP = re.compile(r"^(?:(?:Appendix|APPENDIX)\s+)?(F(?i:IGURE|IG\.)|T(?i:ABLE))\s*([A-Z]?\d+(?:-\d+)?|(?<=[\s.])(?:[IVX]+|[A-Z])(?!\.\d))"
+                 r"(?:\s*[.:|—–]|\s*-(?=\s*[A-Z])|\s+(?=[A-Z(])|\s*$)(?!\s*\([^)]{0,80}\)\s+[a-z]|(?i:\W*(?:about\s+|goes\s+)?here\b))", re.S)
 # 국문 캡션: "<표 2> …" "〈부표 1〉 …" "[그림 3] …" "표 1. …". 본문 언급("<표 3>은 …")은 괄호 뒤에 조사가 바로 붙어서 빠진다
 KCAP = re.compile(r"^(?:[<〈\[［]\s*)?(부표|표|그림)\s*([A-Z]?\d+(?:-\d+)?)\s*(?:[>〉\]］]|[.:])(?=\s|$)")
 CONT = re.compile(r"\W*(?:cont(?:\.|inued|'d)|계속)", re.I)  # 여러 쪽에 걸친 표의 이어지는 쪽: "Table 3. (continued)" "Table 8 Cont." "<표 3> 계속"
@@ -27,19 +31,25 @@ ROLES = ["연구 모형", "주요 결과", "과정", "기타"]
 
 def check():
     """캡션 정규식(영문·국문·긴 캡션)·회전·그림 영역·머리글·이어지는 표·표 주석 자체 점검: python figures.py check"""
-    cases = {"Table 3 Regression analysis.": "Table 3", "Table A1 Digital level.": "Table A1", "TABLE 1 | Fit": "TABLE 1",
-             "Figure 1. Protocol": "Figure 1", "Appendix Table A1. Descriptive": "Table A1", "FIGURE 1 | Model": "FIGURE 1", "Fig. 2: Loop": "Fig. 2",
+    cases = {"Table 3 Regression analysis.": "Table 3", "Table A1 Digital level.": "Table A1", "TABLE 1 | Fit": "Table 1",
+             "Figure 1. Protocol": "Figure 1", "Appendix Table A1. Descriptive": "Table A1", "FIGURE 1 | Model": "Figure 1", "Fig. 2: Loop": "Figure 2",
              "Table 2 also highlights": None, "Figure 6 represents": None, "Table 7 (A) reports the first stage": None,
-             "FIGURE 3 Contrasts of predictive": "FIGURE 3", "TABLE 1—DESCRIPTIVE STATISTICS": "TABLE 1",  # KDI·AER: 줄표
-             "Appendix Figure A1. Cluster": "Figure A1", "APPENDIX TABLE A2. Shares": "TABLE A2",
+             "FIGURE 3 Contrasts of predictive": "Figure 3", "TABLE 1—DESCRIPTIVE STATISTICS": "Table 1",  # KDI·AER: 줄표
+             "Appendix Figure A1. Cluster": "Figure A1", "APPENDIX TABLE A2. Shares": "Table A2",
+             # 스캔본(JSTOR OCR): 하이픈 구분자·로마 숫자·대소문자 섞임·부록 글자 번호·캡션 문구 없는 "FIG. 1"
+             "TABLE 4-PROBABILITY OF ENTERING": "Table 4", "TABLE I -SELF-EMPLOYMENT ENTRY": "Table I", "TABLE IV. Probit": "Table IV",
+             "FIGuRE 1. SELF-EMPLOYMENT AND AGE": "Figure 1", "TABLE A-DEFINITION OF VARIABLES": "Table A", "FIG. 1": "Figure 1",
+             "FIG. I.-The gains from specialization": "Figure I", "Table 3-1. Sample": "Table 3-1", "TABLES AND FIGURES": None,
+             "Table 1 (brought to my attention by June O'Neill) shows that": None,  # Becker: 괄호 뒤 동사 = 본문
+             "Figure A.2 illustrates the timing": None, "Table A.1 presents": None,
+             "TABLE 1 ABOUT HERE": None, "Figure 2 About Here": None, "Insert Figure 2 here": None, "TABLE 3 HERE": None,  # 워킹페이퍼 자리표시
              "<표 2> 자영자 및 고용주의 소득 효과": "표 2", "<부표 1> 기술 통계": "부표 1", "[그림 1] 연구 모형": "그림 1",
              "〈표 3-1〉 표본 구성": "표 3-1", "표 4. 회귀분석 결과": "표 4", "<표 3>은 여성 자영업자의": None, "표 1을 보면": None}
     for t, want in cases.items():
-        m = CAP.match(t) or KCAP.match(t)
-        got = f"{m.group(1)} {m.group(2)}" if m else None
+        got = (caption(t) or (0, None))[1]
         assert got == want, (t, got)
     assert [guess_role(t) for t in ("<표 2> 자영자의 젠더에 따른 소득 효과", "[그림 1] 연구 모형", "<부표 1> 기술 통계")] == ["주요 결과", "연구 모형", "기타"]
-    for t, want in {"Table 3. (continued)": True, "Table 8. Cont.": True, "Table 8 Continued": True, "TABLE 2—CONTINUED": True,
+    for t, want in {"Table 3. (continued)": True, "Table 8. Cont.": True, "Table 8 Continued": True, "TABLE 2—CONTINUED": True, "TABLE 4-CONTINUED": True,
                     "<표 3> (계속)": True, "Table 3. Self-employment entry": False, "FIGURE 3 Contrasts of predictive": False}.items():
         assert caption(t)[2] == want, (t, want)
     # 캡션이 길어도(주석이 붙은 그림 캡션, 표 전체가 한 덩어리) 캡션이다 — 예전엔 600자 넘으면 버렸다
@@ -47,7 +57,17 @@ def check():
     pg.draw_rect((60, 80, 480, 400), fill=(.8, .8, .8))
     pg.insert_textbox((60, 410, 480, 600), "Figure 4. Parenthood effects by education. " + "These graphs show the normalized effects. " * 18, fontsize=9)
     assert [label for label, *_ in page_items(pg)] == ["Figure 4"]
-    print(f"캡션 점검 {len(cases)}건 통과")
+    # 라벨뿐인 블록: 밑의 제목 블록을 붙인다(ASQ). 제목 없는 표 라벨(표 칸의 "Table 4" + "(A)")은 버리고, 그림 라벨("FIG. 1")은 둔다
+    pg = fitz.open().new_page(width=540, height=700)
+    pg.insert_text((60, 100), "Table 1", fontsize=9)
+    pg.insert_text((60, 122), "Descriptive Statistics and Correlations", fontsize=9)
+    pg.insert_text((220, 300), "Table 4", fontsize=8)
+    pg.insert_text((227, 310), "(A)", fontsize=8)
+    pg.draw_rect((100, 400, 400, 600), fill=(.8, .8, .8))
+    pg.insert_text((240, 620), "FIG. 1", fontsize=9)
+    pg.insert_text((60, 642), "gaining solution is an increasing function of the utility the husband", fontsize=9)
+    assert [(label, t) for label, _, _, t, *_ in page_items(pg)] == [("Table 1", "Table 1 Descriptive Statistics and Correlations"), ("Figure 1", "FIG. 1")]
+    print(f"캡션 점검 {len(cases) + 1}건 통과")
     # 회전 점검: 옆으로 그린 표. 쪽에 /Rotate 90 이 걸려 있으면 보이는 쪽에선 바로 선 표 → rot 0 이어야 한다 (예전엔 90 을 한 번 더 돌려 잘렸다)
     for page_rot, want in ((90, 0), (0, 90)):
         doc = fitz.open()
@@ -235,7 +255,7 @@ def region(page, cap_rect, kind, caps_on_page):
 
 
 def caption(t):
-    """캡션 글이면 (kind, label, 이어지는 쪽인지, 캡션 시작 위치), 아니면 None."""
+    """캡션 글이면 (kind, label, 이어지는 쪽인지, 캡션 시작 위치, 라벨뿐인지), 아니면 None."""
     if m := CAP.match(t):
         kind = "table" if m.group(1).lower().startswith("tab") else "figure"
         label, start = f"{'Table' if kind == 'table' else 'Figure'} {m.group(2)}", m.start(1)  # "Appendix " 머리말은 캡션에서 뺀다
@@ -243,20 +263,28 @@ def caption(t):
         kind, label, start = "figure" if m.group(1) == "그림" else "table", f"{m.group(1)} {m.group(2)}", 0
     else:
         return None
-    return kind, label, bool(CONT.match(t, m.end())), start
+    return kind, label, bool(CONT.match(t, m.end())), start, m.re is CAP and not t[m.end(2):].strip()
 
 
 def page_items(page):
     """한 쪽의 캡션별 (label, kind, rect, caption, rot, 이어지는 쪽인지)."""
     # 가로 인쇄 쪽(/Rotate 90 등): 글자 좌표는 회전 전, 쪽 크기·렌더는 회전 후라 어긋난다 → 보이는 대로 좌표를 맞춘다
     page.remove_rotation()
-    caps = []
-    for b in page.get_text("blocks"):
+    caps, blocks = [], page.get_text("blocks")
+    for b in blocks:
         t = " ".join(b[4].split())
-        if c := caption(t):
-            caps.append((fitz.Rect(b[:4]), c, t[c[3]:]))
+        if not (c := caption(t)):
+            continue
+        if c[4]:  # 라벨뿐인 블록("Table 1" "FIG. 1"): 바로 밑(25pt 이내) 짧은 제목 블록을 캡션에 붙인다 (ASQ·AMR·ETP)
+            below = [x for x in blocks if 0 <= x[1] - b[3] < 25 and x[0] < b[2] and x[2] > b[0]]
+            title = " ".join(min(below, key=lambda x: x[1])[4].split()) if below else ""
+            if 10 <= len(title) <= 200 and title[0].isupper() and not caption(title) and not re.match(r"(Notes?|Sources?)\b", title):
+                t += " " + title
+            elif c[0] == "table":
+                continue  # 제목 없는 "Table 4" 는 표 칸 글자(다른 표 가리킴)다. 그림은 "FIG. 1" 만 있는 원문이 있어 둔다
+        caps.append((fitz.Rect(b[:4]), c, t[c[3]:]))
     out = []
-    for rect, (kind, label, cont, _), t in caps:
+    for rect, (kind, label, cont, *_), t in caps:
         rot = 90 if rect.height > rect.width * 3 else 0  # 보이는 쪽에서도 옆으로 누운 표·그림만 세운다
         out.append((label, kind, region(page, rect, kind, [c[0] for c in caps]), t, rot, cont))
     return out
@@ -337,16 +365,17 @@ def main():
             print(f"{f['id']:>4} p.{f['page']:<3} {f['label']:<10} {f['role']:<6} [{f['x0']:.0f},{f['y0']:.0f},{f['x1']:.0f},{f['y1']:.0f}] {f['caption'][:70]}"
                   + (f"  ※ {f['note']}" if f["note"] else ""))
     elif a.cmd == "set":
-        if a.role:
-            con.execute("UPDATE figures SET role=? WHERE id=?", (a.role, a.id))
+        if not con.execute("SELECT 1 FROM figures WHERE id=?", (a.id,)).fetchone():
+            sys.exit(f"id {a.id} 인 그림·표가 없습니다 (list 로 확인)")
+        for col in ("role", "note", "caption", "page", "rot"):
+            if (v := getattr(a, col)) is not None:
+                con.execute(f"UPDATE figures SET {col}=? WHERE id=?", (v, a.id))
         if a.bbox:
             x0, y0, x1, y1 = map(float, a.bbox.split(","))
             con.execute("UPDATE figures SET x0=?,y0=?,x1=?,y1=? WHERE id=?", (x0, y0, x1, y1, a.id))
-        if a.note:
-            con.execute("UPDATE figures SET note=? WHERE id=?", (a.note, a.id))
-        if a.rot is not None:
-            con.execute("UPDATE figures SET rot=? WHERE id=?", (a.rot, a.id))
         con.commit()
+        if not con.execute("SELECT note FROM figures WHERE id=?", (a.id,)).fetchone()["note"]:
+            print("※ note 가 비어 있어 다음 detect 때 지워집니다. 손본 것을 남기려면 --note 도 넣으세요")
         print("ok")
     elif a.cmd == "add":
         if not all([a.paper, a.page, a.bbox, a.label, a.caption, a.note]):
