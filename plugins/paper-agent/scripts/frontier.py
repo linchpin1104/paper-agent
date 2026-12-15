@@ -208,6 +208,8 @@ def merge(con, slug):
             w.writerow([r["journal"], r["id"], r["title"], r["authors"], r["doi"], r.get("basis", "제목만"), r.get("type"), r.get("theme"),
                         r.get("country"), *map(nt, SHOW), fut, nt("[평가] 방법론"), nt("[해석] 비운 자리"), res])
 
+    lst = future_list(con, slug, rows)
+
     C = collections.Counter
     done = [r for r in rows if r.get("basis")]
     fut = [x for r in done for x in r.get("future", [])]
@@ -228,7 +230,60 @@ def merge(con, slug):
     print("인용 대조 실패", len(badq), "; ".join(badq))
     for b in bad:
         print("확인:", b)
-    print(f"저장: {d / 'combined.json'} · {table}")
+    print(f"저장: {d / 'combined.json'} · {table} · {' · '.join(map(str, lst))}")
+
+
+def future_list(con, slug, rows):
+    """논문별 후속제언 목록: 저자 제언(원문 인용·쪽)과, 저자 제언을 못 뽑은 논문의 비운 자리(해석). 모아보기 탭 md + 고르기용 CSV"""
+    src = {r["id"]: "있음" if r["ft"] else "무료 공개본" if r["oa_url"] else "도서관 경유" for r in
+           con.execute("SELECT p.id, p.oa_url, f.paper_id AS ft FROM papers p LEFT JOIN fulltext f ON f.paper_id=p.id")}
+    ok = {True: "✓", False: "⚠", None: ""}
+    gap = lambda r: " ".join(r["notes"].get("[해석] 비운 자리", []))  # noqa: E731
+    ideas = lambda r: [f'{x.get("idea")} ({x.get("target")} · 실현성 {x.get("feasibility")})' for x in r.get("response", [])]  # noqa: E731
+    au = [r for r in rows if r.get("future")]
+    ab = [r for r in rows if r.get("basis") and not r.get("future")]
+    bare = [r for r in rows if not r.get("basis")]
+    csv_p = fdir(slug) / "후속제언_목록.csv"
+    with csv_p.open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["구분", "저널", "번호", "제목", "저자", "주제", "연구 유형", "원문", "제언 유형", "내용", "원문 인용", "쪽", "인용 대조",
+                    "응답 아이디어", "고름"])
+        for r in au + ab:
+            base, tail = [r["journal"], r["id"], r["title"], r["authors"], lab(r.get("theme")), r.get("type"), src.get(r["id"])], ["\n".join(ideas(r)), ""]
+            for x in r.get("future", []):
+                w.writerow(["저자 제언", *base, lab(x.get("kind")), x.get("ko"), x.get("quote"), x.get("page"), ok[x.get("quote_ok")], *tail])
+            if not r.get("future"):
+                w.writerow(["비운 자리(해석)", *base, "", gap(r), "", "", "", *tail])
+
+    kinds = collections.Counter(lab(x.get("kind")) for r in au for x in r["future"])
+    L = ["# 탑저널 후속제언 목록", "",
+         f"갱신 {datetime.date.today()} · 저자 제언 {sum(kinds.values())}개(원문 {len(au)}편) · 비운 자리(해석) {len(ab)}편 · 제목만 {len(bare)}편", "",
+         "- **저자 제언**: 원문의 한계·후속연구 절에 저자가 직접 쓴 제언이다. 인용은 원문 그대로이고, ✓는 그 쪽 원문과 대조해 맞은 것이다.",
+         "- **비운 자리(해석)**: 저자 제언을 뽑지 못한 논문(대부분 초록만 있음)에서 응답 논문이 파고들 빈칸을 추정한 것이다. 원문을 확인하기 전까지는 가설이다.",
+         f"- 표로 골라 보려면 `{csv_p.relative_to(project_dir(slug))}` 의 '고름' 칸에 표시한다.", "",
+         "## 제언 유형별 개수", "", "| 유형 | 개수 |", "| --- | --- |", *[f"| {k} | {v} |" for k, v in kinds.most_common()], ""]
+
+    def block(title, rs, body):
+        L.extend([f"## {title} ({len(rs)}편)", ""])
+        j = None
+        for r in rs:
+            if r["journal"] != j:
+                j = r["journal"]
+                L.extend([f"### {j}", ""])
+            a = (r["authors"] or "").split(";")
+            L.append(f'**#{r["id"]} {r["title"]}** — {a[0].strip()}{" 외" if len(a) > 1 else ""} · {lab(r.get("theme"))} · 원문 {src.get(r["id"])}')
+            L.extend(body(r) + [f"- 응답: {i}" for i in ideas(r)] + [""])
+
+    block("1. 저자 제언", au, lambda r: [f'- [{lab(x.get("kind"))}] {x.get("ko")} — "{x.get("quote")}" (p.{x.get("page")}) {ok[x.get("quote_ok")]}'
+                                       for x in r["future"]])
+    block("2. 비운 자리(해석)", ab, lambda r: [f"- 비운 자리: {gap(r)}"])
+    if bare:
+        L.extend([f"## 3. 제목만 있어 분석하지 못한 논문 ({len(bare)}편)", "", "원문을 받으면 다음 실행에 들어간다.", "",
+                  ", ".join(f'#{r["id"]}' for r in bare), ""])
+    md_p = project_dir(slug) / "gaps" / "frontier_future.md"
+    md_p.parent.mkdir(exist_ok=True)
+    md_p.write_text("\n".join(L))
+    return csv_p, md_p
 
 
 if __name__ == "__main__":

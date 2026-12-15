@@ -41,7 +41,7 @@ allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/pa" *), Bash(ls *), Bash(mkdir *)
 - 모두 끝날 때까지 기다린다. 결과를 미리 짐작해 쓰지 않는다.
 
 ## 5. 합치기
-`pa frontier.py merge --project {slug}` → 분석 노트 저장(인용 자동 대조), `frontier/논문별_정리.csv`, `frontier/combined.json`, 집계 출력.
+`pa frontier.py merge --project {slug}` → 분석 노트 저장(인용 자동 대조), `frontier/논문별_정리.csv`, `frontier/combined.json`, 논문별 후속제언 목록(`gaps/frontier_future.md` — 모아보기 탭 "탑저널 후속제언 목록(논문별)", 고르기용 `frontier/후속제언_목록.csv`), 집계 출력.
 - `인용 대조 실패` 가 있으면 그 논문의 out JSON 에서 인용을 `pa db.py text --project {slug} --paper ID` 의 그 쪽 원문 그대로 고치고 다시 merge 한다. 0 이 될 때까지.
 - `확인:` 줄(JSON 오류, 건너뛴 항목)도 고친다. "화면·심층 분석에서 더한 노트가 있어" 는 사람이 고친 노트를 지킨 것이니 그대로 둔다.
 - merge 는 바뀐 JSON 만 다시 넣는다. 여러 번 돌려도 된다.
@@ -69,7 +69,7 @@ allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/pa" *), Bash(ls *), Bash(mkdir *)
 5. **다음 할 일**: 표로, 담당(사람·에이전트)을 적는다.
 
 ## 7. 알리기
-- 원문/초록/제목만 편수, 후속제언 수, 인용 대조 결과, 우선 후보 한 줄씩, 파일 경로(`gaps/frontier.md`, `frontier/논문별_정리.csv`, `frontier/원문_받을_목록.csv`).
+- 원문/초록/제목만 편수, 후속제언 수, 인용 대조 결과, 우선 후보 한 줄씩, 파일 경로(`gaps/frontier.md`, `gaps/frontier_future.md`, `frontier/후속제언_목록.csv`, `frontier/논문별_정리.csv`, `frontier/원문_받을_목록.csv`).
 - 원문_받을_목록.csv 의 무료 공개본은 브라우저로 받고, 도서관 경유는 학교 계정으로 받는다. 받은 뒤 화면 '읽기' 탭의 '다운로드 폴더에서 가져오기'로 넣고 `/paper-agent:frontier {slug}` 를 다시 실행하면 새로 원문이 생긴 논문만 다시 추출한다고 안내한다.
 
 ## 8. 후보를 연구로 넘기기 (사용자가 후보를 고르면)
